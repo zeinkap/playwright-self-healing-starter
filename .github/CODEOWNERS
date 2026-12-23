@@ -1,0 +1,9 @@
+# Replace with your team, then require code owner review on main.
+# tests/pages/ is left out so locator heals can merge without one.
+/tests/ui/                    @your-org/qa-leads
+/tests/api/                   @your-org/qa-leads
+/tests/stripe/                @your-org/qa-leads
+/tests/support/               @your-org/qa-leads
+/scripts/                     @your-org/qa-leads
+/.github/                     @your-org/qa-leads
+/.claude/                     @your-org/qa-leads

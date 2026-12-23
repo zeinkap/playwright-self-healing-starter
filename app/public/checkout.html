@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Checkout</title>
+<link rel="stylesheet" href="/style.css"><script src="/flags.js"></script><script src="https://js.stripe.com/v3/"></script></head><body>
+<h1>Checkout</h1><p role="alert" id="error"></p>
+<form id="details" novalidate><label>Email <input name="email" type="email"></label>
+<label>State <select name="state"><option value="">Choose…</option><option value="GA">Georgia</option><option value="CA">California</option><option value="OR">Oregon</option></select></label>
+<label>ZIP code <input name="zip" inputmode="numeric"></label><button>Continue to payment</button></form>
+<section id="pay" hidden aria-label="Payment"><dl id="summary"></dl><div id="payment-element"></div><button id="place">Place order</button></section>
+<script type="module" src="/checkout.js"></script></body></html>

@@ -1,0 +1,153 @@
+name: E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      healable: ${{ steps.triage.outputs.healable }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run check:tests
+      - run: npm run check:guard
+      - run: npx playwright install --with-deps chromium
+      - id: tests
+        run: npm test
+      - id: triage
+        if: failure() && steps.tests.outcome == 'failure'
+        run: npm run triage
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.tests.outcome != 'skipped'
+        with:
+          name: results
+          path: |
+            results/
+            playwright-report/
+          retention-days: 14
+
+  # AI job. Has the Anthropic key but no write access, and hands over only a patch.
+  heal:
+    needs: test
+    if: >-
+      failure() && needs.test.outputs.healable == 'true'
+      && !startsWith(github.head_ref, 'heal/')
+      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm install --global @anthropic-ai/claude-code@2.1.356
+      - uses: actions/download-artifact@v8
+        with: { name: results }
+      - run: npm run heal
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - run: git add --all && git diff --cached --binary > heal.patch
+      - uses: actions/upload-artifact@v7
+        with:
+          name: heal
+          path: |
+            heal.patch
+            heal-notes.md
+
+  # Judges the patch with the original guard script, then proves it. No secrets, no write access.
+  verify:
+    needs: heal
+    if: always() && needs.heal.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      verdict: ${{ steps.guard.outputs.verdict }}
+      complete: ${{ steps.verify.outputs.complete }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with: { name: results }
+      - uses: actions/download-artifact@v8
+        with: { name: heal }
+      - name: Stop if the healer changed nothing
+        run: |
+          cat heal-notes.md >> "$GITHUB_STEP_SUMMARY"
+          test -s heal.patch || { echo "::error::Healer made no change. Read its notes in the summary."; exit 1; }
+      - id: guard
+        shell: bash
+        run: |
+          git worktree add --detach ../healed HEAD
+          git -C ../healed apply "$PWD/heal.patch"
+          node scripts/guard-heal.mjs . ../healed | tee guard.md
+      - run: git apply heal.patch
+      - run: npm run check:tests
+      - run: npx playwright install --with-deps chromium
+      - id: verify
+        shell: bash
+        run: |
+          cp results/report.json results/before.json
+          node scripts/verify-heal.mjs results/before.json | tee verify.md
+      - run: cat guard.md verify.md heal-notes.md > pr-body.md
+      - uses: actions/upload-artifact@v7
+        with: { name: pr-body, path: pr-body.md }
+
+  # Only job that can write. Runs no project code.
+  open-pr:
+    needs: verify
+    if: always() && needs.verify.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ secrets.HEAL_PR_TOKEN || github.token }}
+      BASE: ${{ github.head_ref || github.ref_name }}
+      BRANCH: heal/${{ github.run_id }}-${{ github.run_attempt }}
+      VERDICT: ${{ needs.verify.outputs.verdict }}
+      CAN_AUTO_MERGE: ${{ vars.AUTO_MERGE_LOCATOR_HEALS == 'true' && secrets.HEAL_PR_TOKEN != '' && needs.verify.outputs.verdict == 'auto' && needs.verify.outputs.complete == 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          token: ${{ secrets.HEAL_PR_TOKEN || github.token }}
+      - uses: actions/download-artifact@v8
+        with: { name: heal, path: /tmp/heal }
+      - uses: actions/download-artifact@v8
+        with: { name: pr-body, path: /tmp/heal }
+      - run: |
+          git config user.name "locator-healer"
+          git config user.email "locator-healer@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git apply --index /tmp/heal/heal.patch
+          git commit -m "test: heal locators"
+          git push origin "$BRANCH"
+          gh pr create --base "$BASE" --head "$BRANCH" --title "Heal locators ($VERDICT)" --body-file /tmp/heal/pr-body.md
+          if [ "$CAN_AUTO_MERGE" = "true" ]; then gh pr merge "$BRANCH" --squash --auto; fi

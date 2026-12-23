@@ -1,0 +1,30 @@
+{
+  "name": "playwright-self-healing-starter",
+  "version": "1.0.0",
+  "description": "Self-healing Playwright suite for a Stripe cart and checkout",
+  "scripts": {
+    "test": "playwright test --project=ui --project=api",
+    "start": "node app/server.mjs",
+    "test:stripe": "playwright test --project=stripe",
+    "check:tests": "tsc && node scripts/check-tests.mjs",
+    "check:guard": "node --test scripts/*.test.mjs",
+    "check:bugs": "node scripts/bug-check.mjs",
+    "triage": "node scripts/classify.mjs",
+    "heal": "bash scripts/heal.sh",
+    "test:heal": "node scripts/test-heal.mjs",
+    "demo:drift": "UI_DRIFT=1 PORT=4290 playwright test --project=ui",
+    "agents:update": "playwright init-agents --loop=claude && rm .claude/agents/playwright-test-healer.md"
+  },
+  "devDependencies": {
+    "@babel/parser": "^8.1.9",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "stripe": "^23.4.0"
+  },
+  "private": true,
+  "type": "module"
+}
